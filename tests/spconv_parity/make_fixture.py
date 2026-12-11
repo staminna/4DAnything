@@ -5,6 +5,9 @@ Run it on a Linux machine with an NVIDIA GPU and the CUDA requirements installed
 
   python tests/spconv_parity/make_fixture.py      # writes tests/spconv_parity/fixture.pt
 
+On a remote job with no file output (e.g. Hugging Face Jobs), add --print-b64 to also print the
+fixture as base64 between FIXTURE_B64_BEGIN / FIXTURE_B64_END lines, with its sha256.
+
 Do not use a CPU-only spconv build as the reference. spconv 2.3.8's CPU neighbour search returned
 wrong pairs in every CPU setup tried (the x86_64 wheel under Docker emulation, a native linux/arm64
 source build, torch 2.1 and 2.6): only 3 of the 13 stored kernel offsets got neighbours. That is
@@ -14,6 +17,10 @@ recorded.
 fixture.pt holds, for each case, spconv's own state_dict (its real weight layout), the sparse
 input and spconv's output, all on the CPU.
 """
+import base64
+import hashlib
+import sys
+
 import spconv
 import spconv.pytorch as spc
 import torch
@@ -50,8 +57,8 @@ def self_check():
 def main():
     self_check()
     g = torch.Generator().manual_seed(0)
-    B, R = 2, 16
-    occ = torch.rand(B, R, R, R, generator=g) < 0.1
+    B, R = 2, 12
+    occ = torch.rand(B, R, R, R, generator=g) < 0.12
     # Make the grid anisotropic so a z/y/x axis mix-up cannot cancel out.
     occ[:, :, :, R - 3:] = False
     coords = torch.nonzero(occ).int()  # (b, z, y, x), batch-major
@@ -74,7 +81,13 @@ def main():
             "weight_shape": list(conv.weight.shape), "feats": feats, "out_feats": y.features.cpu().clone()}
         print(name, "weight", list(conv.weight.shape), "out", list(y.features.shape))
     torch.save(fixture, "fixture.pt")
-    print("spconv", spconv.__version__, "-> fixture.pt")
+    print("spconv", spconv.__version__, "on", DEV, "-> fixture.pt", len(coords), "voxels")
+    if "--print-b64" in sys.argv:
+        raw = open("fixture.pt", "rb").read()
+        print("FIXTURE_SHA256", hashlib.sha256(raw).hexdigest())
+        print("FIXTURE_B64_BEGIN")
+        print(base64.encodebytes(raw).decode(), end="")
+        print("FIXTURE_B64_END")
 
 
 if __name__ == "__main__":
