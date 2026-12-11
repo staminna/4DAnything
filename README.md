@@ -65,6 +65,30 @@ pip install -r requirements.txt
 pip install -e .
 ```
 
+### Apple Silicon (macOS, MPS)
+
+The same three steps also run on Apple Silicon Macs (developed on an M5 Pro with 24 GB). Without CUDA, 4DAnything
+falls back to PyTorch implementations of the CUDA-only pieces. These fallbacks only switch on when CUDA, xformers or spconv is missing,
+so the Linux + CUDA setup above is unchanged:
+
+| CUDA (Linux) | Apple Silicon |
+| --- | --- |
+| xformers attention | `torch.nn.functional.scaled_dot_product_attention` (`sdpa` backend of SAM 3D Objects) |
+| spconv submanifold conv | pure-PyTorch `SubMConv3d` (`anything4d/external/spconv_torch.py`), same weight layout |
+| gsplat CUDA rasterizer | pure-PyTorch splatting (`anything4d/render/torch_splat.py`) |
+| pytorch3d cu124 wheel | pytorch3d v0.7.9 built from source |
+
+```bash
+git clone https://github.com/nathalie000/4DAnything.git
+cd 4DAnything
+conda create -n 4danything python=3.11 -y && conda activate 4danything
+bash scripts/setup_macos.sh        # requirements-macos.txt + pytorch3d build + pip install -e .
+```
+
+Then download the weights (step 2) and run the Quick Start. Memory is shared with macOS, so start with a short
+clip (`--num-frames 8` to `16` in `precompute.py`) and increase it once that fits. If bf16 is slow or fails, try
+`python inference/infer.py --out ... --dtype fp16` (or `fp32`). Set `A4D_DEVICE=cpu` to force the CPU.
+
 ### 2. Download weights
 
 The SAM 3D Objects and VGGT-Omega weights are gated: request access to [facebook/sam-3d-objects](https://huggingface.co/facebook/sam-3d-objects) and [facebook/VGGT-Omega](https://huggingface.co/facebook/VGGT-Omega) on Hugging Face first. VGGT-Omega downloads on first use.
