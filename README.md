@@ -67,6 +67,12 @@ pip install -e .
 
 ### Apple Silicon (macOS, MPS)
 
+> **Experimental.** The PyTorch replacement for spconv is tested against PyTorch's dense `conv3d`, not yet
+> against spconv itself (`tests/test_spconv_parity.py` needs a fixture recorded on a CUDA machine with
+> `tests/spconv_parity/make_fixture.py`). If its assumed weight layout were wrong, the checkpoints would still
+> load and run, but the reconstructions would be wrong. Compare a clip against the example GIFs below before
+> relying on Mac results.
+
 The same three steps also run on Apple Silicon Macs (developed on an M5 Pro with 24 GB). Without CUDA, 4DAnything
 falls back to PyTorch implementations of the CUDA-only pieces. These fallbacks only switch on when CUDA, xformers or spconv is missing,
 so the Linux + CUDA setup above is unchanged:
