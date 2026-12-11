@@ -44,12 +44,20 @@ def look_at(eye, target, up):
 
 
 def render(g, w2c, K, W, H, bg=(1.0, 1.0, 1.0), mode="RGB", with_alpha=False):
-    """gsplat render of one Gaussian set: uint8 HxWx3 (plus float HxW alpha if with_alpha), or (depth, alpha) tensors for ED."""
-    from gsplat import rasterization
-    T = lambda x: torch.as_tensor(np.ascontiguousarray(x), dtype=torch.float32, device="cuda")
-    out, alpha, _ = rasterization(T(g["xyz"]), T(g["quat"]), T(g["scale"]), T(g["opacity"]), T(g["rgb"]),
-                                  T(w2c)[None], T(K)[None], W, H, backgrounds=T(bg)[None] if mode == "RGB" else None,
-                                  render_mode=mode, packed=False)
+    """gsplat render of one Gaussian set: uint8 HxWx3 (plus float HxW alpha if with_alpha), or (depth, alpha) tensors for ED.
+    Without CUDA it uses the pure-PyTorch rasterizer in anything4d.render.torch_splat (same outputs)."""
+    if not torch.cuda.is_available():
+        from anything4d.device import default_device
+        from anything4d.render.torch_splat import rasterize
+        T = lambda x: torch.as_tensor(np.ascontiguousarray(x), dtype=torch.float32, device=default_device())
+        out, alpha = rasterize(T(g["xyz"]), T(g["quat"]), T(g["scale"]), T(g["opacity"]), T(g["rgb"]), T(w2c), T(K),
+                               W, H, backgrounds=T(bg) if mode == "RGB" else None, render_mode=mode)
+    else:
+        from gsplat import rasterization
+        T = lambda x: torch.as_tensor(np.ascontiguousarray(x), dtype=torch.float32, device="cuda")
+        out, alpha, _ = rasterization(T(g["xyz"]), T(g["quat"]), T(g["scale"]), T(g["opacity"]), T(g["rgb"]),
+                                      T(w2c)[None], T(K)[None], W, H, backgrounds=T(bg)[None] if mode == "RGB" else None,
+                                      render_mode=mode, packed=False)
     if mode != "RGB":
         return out[0, ..., 0], alpha[0, ..., 0]
     img = (out[0].clamp(0, 1).cpu().numpy() * 255).astype(np.uint8)
