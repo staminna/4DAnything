@@ -17,10 +17,12 @@ def main():
     ap.add_argument("--pose-smooth-window", type=int, default=5, help="1 disables pose smoothing")
     ap.add_argument("--seed", type=int, default=42)
     ap.add_argument("--save-per-frame", action="store_true", help="also save the backbone's per-frame Gaussians")
+    ap.add_argument("--dtype", default=None, choices=["bf16", "fp16", "fp32"],
+                    help="backbone inference dtype (default: the SAM 3D Objects pipeline.yaml setting)")
     a = ap.parse_args()
     reconstruct(a.out, a.workspace, a.ss_config, a.slat_config, a.ss_ckpt, a.slat_ckpt, a.decoder_ckpt,
                 canonical_frame=a.canonical_frame, pose_smooth_window=a.pose_smooth_window, seed=a.seed,
-                save_per_frame=a.save_per_frame)
+                save_per_frame=a.save_per_frame, infer_dtype=a.dtype)
 
 
 if __name__ == "__main__":
