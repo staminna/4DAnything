@@ -1,14 +1,17 @@
 """Object masks: SAM 2.1 video tracking prompted by a salient-object box (default), a Grounding-DINO box, or user input."""
 import numpy as np
 
+from anything4d.device import default_device, empty_cache
+
 DINO_ID = "IDEA-Research/grounding-dino-base"
 SAM2_ID = "facebook/sam2.1-hiera-large"
 
 
-def detect_box(im, prompt, dev="cuda"):
+def detect_box(im, prompt, dev=None):
     """Highest-scoring Grounding-DINO box for a text prompt."""
     import torch
     from transformers import AutoModelForZeroShotObjectDetection, AutoProcessor
+    dev = dev or default_device()
     det = AutoModelForZeroShotObjectDetection.from_pretrained(DINO_ID).to(dev).eval()
     proc = AutoProcessor.from_pretrained(DINO_ID)
     inp = proc(images=im, text=f"a {prompt}.", return_tensors="pt").to(dev)
@@ -17,7 +20,7 @@ def detect_box(im, prompt, dev="cuda"):
     r = proc.post_process_grounded_object_detection(out, inp.input_ids, threshold=0.25, text_threshold=0.2,
                                                     target_sizes=[im.size[::-1]])[0]
     del det
-    torch.cuda.empty_cache()
+    empty_cache()
     assert len(r["scores"]), f"Grounding-DINO found no '{prompt}'; try another --prompt, or pass --box / --point"
     k = int(r["scores"].argmax())
     return [float(v) for v in r["boxes"][k].tolist()], float(r["scores"][k])
@@ -53,7 +56,7 @@ def predict_masks(frames, prompt=None, box=None, points=None, prompt_frame=None)
             points = [pt]
             info["prompt"] = "auto (salient object)"
     info.update(box=box, points=points)
-    dev = "cuda"
+    dev = default_device()
     sam = Sam2VideoModel.from_pretrained(SAM2_ID).to(dev, dtype=torch.bfloat16)
     proc = Sam2VideoProcessor.from_pretrained(SAM2_ID)
     sess = proc.init_video_session(video=frames, inference_device=dev, dtype=torch.bfloat16)
@@ -71,5 +74,5 @@ def predict_masks(frames, prompt=None, box=None, points=None, prompt_frame=None)
                 m = proc.post_process_masks([o.pred_masks], original_sizes=[[H, W]], binarize=False)[0]
                 logits[o.frame_idx] = m[0, 0].float().cpu().numpy()
     del sess, sam
-    torch.cuda.empty_cache()
+    empty_cache()
     return [logits[t] > 0 if t in logits else np.zeros((H, W), bool) for t in range(len(frames))], info
