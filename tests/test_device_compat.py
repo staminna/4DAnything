@@ -4,6 +4,9 @@ import sys
 import textwrap
 from pathlib import Path
 
+import pytest
+import torch
+
 ROOT = Path(__file__).resolve().parents[1]
 
 # Pretend CUDA is available and xformers / spconv are installed, then import anything4d fresh.
@@ -62,3 +65,19 @@ def test_macos_path_uses_fallbacks():
     """)
     r = subprocess.run([sys.executable, "-c", code], cwd=ROOT, capture_output=True, text=True)
     assert r.returncode == 0 and r.stdout.strip().endswith("OK"), r.stdout + r.stderr
+
+
+@pytest.mark.skipif(not torch.backends.mps.is_available(), reason="MPS only")
+def test_chunked_sdpa_matches_full(monkeypatch):
+    import anything4d  # noqa: F401  (installs the patch on macOS)
+    from anything4d.external import mps_compat
+    monkeypatch.setattr(mps_compat, "_SDPA_CHUNK_BYTES", 1 << 16)  # force many chunks
+    torch.manual_seed(0)
+    q, k, v = (torch.randn(2, 4, 300, 32, device="mps") for _ in range(3))
+    mask = torch.randn(1, 1, 300, 300, device="mps")
+    sdpa = torch.nn.functional.scaled_dot_product_attention
+    assert sdpa.__name__ == "sdpa", "patch not installed"
+    ref = torch.softmax(q @ k.transpose(-1, -2) / 32 ** 0.5, -1) @ v
+    torch.testing.assert_close(sdpa(q, k, v), ref, atol=1e-4, rtol=1e-4)
+    ref_m = torch.softmax(q @ k.transpose(-1, -2) / 32 ** 0.5 + mask, -1) @ v
+    torch.testing.assert_close(sdpa(q, k, v, attn_mask=mask), ref_m, atol=1e-4, rtol=1e-4)
