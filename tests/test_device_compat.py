@@ -81,3 +81,22 @@ def test_chunked_sdpa_matches_full(monkeypatch):
     torch.testing.assert_close(sdpa(q, k, v), ref, atol=1e-4, rtol=1e-4)
     ref_m = torch.softmax(q @ k.transpose(-1, -2) / 32 ** 0.5 + mask, -1) @ v
     torch.testing.assert_close(sdpa(q, k, v, attn_mask=mask), ref_m, atol=1e-4, rtol=1e-4)
+
+
+def test_masked_sdpa_segments_matches_block_diag():
+    import anything4d  # noqa: F401
+    from anything4d.external.mps_compat import masked_sdpa_segments
+    import importlib
+    ms = importlib.import_module("sam3d_objects.model.backbone.tdfy_dit.modules.sparse.attention.masked_sdpa")
+    dev = "mps" if torch.backends.mps.is_available() else "cpu"
+    torch.manual_seed(0)
+    lens = [7, 7, 3, 7, 12, 3, 1]
+    q, k, v = (torch.randn(1, sum(lens), 4, 16, device=dev) for _ in range(3))
+    mask = ms.block_diag_attn_mask(lens, lens, device=dev)
+    ref = torch.nn.functional.scaled_dot_product_attention(
+        q.permute(0, 2, 1, 3), k.permute(0, 2, 1, 3), v.permute(0, 2, 1, 3), attn_mask=mask[None, None]
+    ).permute(0, 2, 1, 3)[0]
+    torch.testing.assert_close(masked_sdpa_segments(q, k, v, lens, lens), ref, atol=1e-5, rtol=1e-5)
+    if not torch.cuda.is_available():
+        from sam3d_objects.model.backbone.tdfy_dit.modules.sparse.attention import windowed_attn
+        assert windowed_attn.masked_sdpa is masked_sdpa_segments

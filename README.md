@@ -67,11 +67,11 @@ pip install -e .
 
 ### Apple Silicon (macOS, MPS)
 
-> **Experimental.** The PyTorch replacement for spconv is tested against PyTorch's dense `conv3d`, not yet
-> against spconv itself (`tests/test_spconv_parity.py` needs a fixture recorded on a CUDA machine with
-> `tests/spconv_parity/make_fixture.py`). If its assumed weight layout were wrong, the checkpoints would still
-> load and run, but the reconstructions would be wrong. Compare a clip against the example GIFs below before
-> relying on Mac results.
+> **Experimental.** Checked end to end on the kangaroo example (16 frames, M5 Pro, 24 GB): the shape, motion and
+> texture match the CUDA example GIF below, and deliberately misreading the sparse-conv kernels roughly doubles
+> the colour error against the input (`tests/e2e/`). The PyTorch spconv replacement is not yet compared with
+> spconv output by output: `tests/test_spconv_parity.py` needs a fixture recorded on a CUDA machine with
+> `tests/spconv_parity/make_fixture.py`. Objects can sit slightly larger/offset in the input view than on CUDA.
 
 The same three steps also run on Apple Silicon Macs (developed on an M5 Pro with 24 GB). Without CUDA, 4DAnything
 falls back to PyTorch implementations of the CUDA-only pieces. These fallbacks only switch on when CUDA, xformers or spconv is missing,
@@ -91,9 +91,18 @@ conda create -n 4danything python=3.11 -y && conda activate 4danything
 bash scripts/setup_macos.sh        # requirements-macos.txt + pytorch3d build + pip install -e .
 ```
 
-Then download the weights (step 2) and run the Quick Start. Memory is shared with macOS, so start with a short
-clip (`--num-frames 8` to `16` in `precompute.py`) and increase it once that fits. If bf16 is slow or fails, try
+Then download the weights (step 2) and run the Quick Start. Memory is shared with macOS, so close other apps,
+start with a short clip (`--num-frames 8` to `16` in `precompute.py`) and keep the Mac awake for long runs
+(`caffeinate -is python inference/infer.py ...`): sleep pauses the GPU work. If bf16 is slow or fails, try
 `python inference/infer.py --out ... --dtype fp16` (or `fp32`). Set `A4D_DEVICE=cpu` to force the CPU.
+
+Measured on an M5 Pro with 24 GB for the 16-frame kangaroo clip:
+
+| Step | Time |
+| --- | --- |
+| `precompute.py` | ~2 min (the first run also downloads ~5 GB of VGGT-Omega, BiRefNet and SAM 2 weights) |
+| `infer.py` | ~1 h 50 min (2 frames: ~12 min) |
+| `visualize.py` | ~45 min (the scene videos render their multi-million-splat background on the CPU) |
 
 ### 2. Download weights
 

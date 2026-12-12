@@ -140,6 +140,37 @@ class _CudaDefaultsFinder:
         def exec_and_fix(module):
             exec_module(module)
             _fix_cuda_defaults(module)
+            if name.endswith(".sparse.attention.masked_sdpa"):
+                module.masked_sdpa = masked_sdpa_segments
 
         spec.loader.exec_module = exec_and_fix
         return spec
+
+
+def masked_sdpa_segments(q, k, v, q_seqlen, kv_seqlen):
+    """Drop-in for sam3d_objects' masked_sdpa (the non-xformers variable-length attention).
+
+    The original builds a dense (sum_q, sum_kv) block-diagonal mask; for a 16-frame clip that is a 23 GB
+    buffer. Here segments of equal (q_len, kv_len) are gathered into one batch and attended without a mask,
+    which is the same computation. q, k, v: [1, L, heads, C]; returns [L_q, heads, C_v].
+    """
+    q0, k0, v0 = q[0], k[0], v[0]
+    out = q0.new_empty(q0.shape[0], q0.shape[1], v0.shape[-1])
+    q_off = [0]
+    for n in q_seqlen:
+        q_off.append(q_off[-1] + int(n))
+    k_off = [0]
+    for n in kv_seqlen:
+        k_off.append(k_off[-1] + int(n))
+    groups = {}
+    for i, (ql, kl) in enumerate(zip(q_seqlen, kv_seqlen)):
+        groups.setdefault((int(ql), int(kl)), []).append(i)
+    for (ql, kl), idx in groups.items():
+        if ql == 0:
+            continue
+        qi = torch.tensor([q_off[i] for i in idx], device=q0.device)[:, None] + torch.arange(ql, device=q0.device)
+        ki = torch.tensor([k_off[i] for i in idx], device=q0.device)[:, None] + torch.arange(kl, device=q0.device)
+        res = torch.nn.functional.scaled_dot_product_attention(
+            q0[qi].transpose(1, 2), k0[ki].transpose(1, 2), v0[ki].transpose(1, 2))  # [G, heads, ql, C]
+        out[qi.reshape(-1)] = res.transpose(1, 2).reshape(-1, out.shape[1], out.shape[2])
+    return out
