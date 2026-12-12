@@ -7,6 +7,7 @@ import torch
 import torch.nn.functional as Fn
 from PIL import Image, ImageDraw
 
+from anything4d.device import default_device
 from anything4d.io.gaussians import load_gaussians
 from anything4d.render.gaussians import cat, intrinsics, layout_matrix, look_at, render, transform
 
@@ -98,7 +99,7 @@ def scene_videos(R, P, frames, lay, out_prefix, fps, width=1280, loops=2, orbit_
     iw = int(W * inset_frac); ih = int(round(iw * frames[0].shape[0] / frames[0].shape[1]))
     if ih > 0.45 * H: ih = int(0.45 * H); iw = int(round(ih * frames[0].shape[1] / frames[0].shape[0]))
     ins = [np.asarray(Image.fromarray(f).resize((iw, ih), Image.LANCZOS)) for f in frames]
-    dev = "cuda"; T = lambda x: torch.as_tensor(np.ascontiguousarray(x), dtype=torch.float32, device=dev)
+    dev = default_device(); T = lambda x: torch.as_tensor(np.ascontiguousarray(x), dtype=torch.float32, device=dev)
     sm = T(scene["xyz"])
 
     def cull(o, view, so):

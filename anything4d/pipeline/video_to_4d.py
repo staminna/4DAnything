@@ -19,6 +19,7 @@ from sam3d_objects.pipeline.inference_utils import (
 )
 from sam3d_objects.model.backbone.tdfy_dit.modules import sparse as sp
 
+from anything4d.device import autocast_device_type, default_device, empty_cache
 from anything4d.model.build import build_model, partial_warm_start
 
 
@@ -74,7 +75,7 @@ class VideoTo4DPipeline(InferencePipeline):
                             if torch.is_tensor(v) and v.ndim > 0 and v.shape[0] == B else v)
             outs.append(condition_embedder(*[sl(v) for v in args],
                                            **{k: sl(v) for k, v in kwargs.items()}))
-            torch.cuda.empty_cache()
+            empty_cache()
         if not torch.is_tensor(outs[0]):
             return super().embed_condition(condition_embedder, *args, **kwargs)
         return torch.cat(outs, dim=0), None, None
@@ -90,7 +91,7 @@ class VideoTo4DPipeline(InferencePipeline):
         warm_start_ss: Optional[str] = None,
         warm_start_slat: Optional[str] = None,
         use_pointmap: bool = False,
-        device: str = "cuda",
+        device: Optional[str] = None,
         pipeline_yaml: str = "pipeline.yaml",
         infer_dtype: Optional[str] = None,
         shared_noise: str = "all",
@@ -104,6 +105,7 @@ class VideoTo4DPipeline(InferencePipeline):
         `shared_noise`: "all" shares the initial noise of shape, layout and SLat across frames
         (our recipe), "layout" only the layout draws, "none" is the released per-frame reseed.
         """
+        device = device or default_device()
         cfg = OmegaConf.load(os.path.join(workspace_dir, pipeline_yaml))
         cfg.workspace_dir = workspace_dir
         cfg.compile_model = False
@@ -202,7 +204,7 @@ class VideoTo4DPipeline(InferencePipeline):
         image = ss_input_dict["image"]
         bs = image.shape[0]
         with torch.no_grad():
-            with torch.autocast(device_type="cuda", dtype=self.shape_model_dtype):
+            with torch.autocast(device_type=autocast_device_type(), dtype=self.shape_model_dtype):
                 backbone = ss_generator.reverse_fn.backbone
                 latent_shape_dict = {
                     k: (bs,) + (v.pos_emb.shape[0], v.input_layer.in_features)
@@ -265,7 +267,7 @@ class VideoTo4DPipeline(InferencePipeline):
                 f"shared texture noise requested but per-frame sizes are unavailable: "
                 f"num_frames={num_frames} but coords hold {len(fid)} frame-major runs "
                 f"(empty or non-contiguous frames). Refusing to run with unshared SLat noise.")
-        with torch.autocast(device_type="cuda", dtype=self.dtype):
+        with torch.autocast(device_type=autocast_device_type(), dtype=self.dtype):
             with torch.no_grad():
                 condition_args, condition_kwargs = self.get_condition_input(
                     self.condition_embedders["slat_condition_embedder"],

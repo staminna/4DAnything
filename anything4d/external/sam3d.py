@@ -1,14 +1,24 @@
-"""SAM 3D Objects submodule (third_party/sam-3d-objects): import path, runtime defaults and a kaolin stand-in."""
+"""SAM 3D Objects submodule (third_party/sam-3d-objects): import path, runtime defaults and a kaolin stand-in.
+
+Without CUDA (Apple Silicon / MPS, CPU) it also selects torch SDPA attention when xformers is absent,
+registers the pure-PyTorch spconv shim when spconv is absent, and installs `mps_compat` patches.
+With CUDA and the packages from requirements.txt installed, none of that applies."""
+import importlib.util
 import os
 import sys
 import types
 from pathlib import Path
 
+if sys.platform == "darwin":
+    # Must be set before torch is imported: unsupported MPS ops run on the CPU instead of raising.
+    os.environ.setdefault("PYTORCH_ENABLE_MPS_FALLBACK", "1")
+
 SAM3D_DIR = Path(__file__).resolve().parents[2] / "third_party" / "sam-3d-objects"
 
+_ATTN = "xformers" if importlib.util.find_spec("xformers") is not None else "sdpa"
 os.environ.setdefault("LIDRA_SKIP_INIT", "1")
-os.environ.setdefault("ATTN_BACKEND", "xformers")
-os.environ.setdefault("SPARSE_ATTN_BACKEND", "xformers")
+os.environ.setdefault("ATTN_BACKEND", _ATTN)
+os.environ.setdefault("SPARSE_ATTN_BACKEND", _ATTN)
 os.environ.setdefault("SPCONV_ALGO", "native")
 if str(SAM3D_DIR) not in sys.path:
     sys.path.insert(0, str(SAM3D_DIR))
@@ -39,3 +49,13 @@ try:
     import kaolin.utils.testing  # noqa: F401
 except Exception:
     _kaolin_stub()
+
+if importlib.util.find_spec("spconv") is None:
+    from anything4d.external import spconv_torch
+    spconv_torch.register()
+
+import torch  # noqa: E402
+
+if not torch.cuda.is_available():
+    from anything4d.external import mps_compat
+    mps_compat.install()

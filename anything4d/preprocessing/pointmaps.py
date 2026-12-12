@@ -4,6 +4,8 @@ import tempfile
 
 import numpy as np
 
+from anything4d.device import default_device, empty_cache
+
 OMEGA_REPO, OMEGA_CKPT = "facebook/VGGT-Omega", "vggt_omega_1b_512.pt"
 
 
@@ -20,9 +22,9 @@ def vggt_omega_pointmaps(frames, res=512):
     paths = []
     for t, im in enumerate(frames):
         p = os.path.join(tmp, f"{t:04d}.jpg"); im.save(p, quality=95); paths.append(p)
-    model = VGGTOmega().to("cuda").eval()
+    model = VGGTOmega().to(default_device()).eval()
     model.load_state_dict(torch.load(hf_hub_download(OMEGA_REPO, OMEGA_CKPT), map_location="cpu"))
-    images = load_and_preprocess_images(paths, image_resolution=res).to("cuda")
+    images = load_and_preprocess_images(paths, image_resolution=res).to(default_device())
     with torch.inference_mode():
         pred = model(images)
     extr, intr = encoding_to_camera(pred["pose_enc"], pred["images"].shape[-2:])
@@ -31,7 +33,7 @@ def vggt_omega_pointmaps(frames, res=512):
     conf = pred["depth_conf"][0].float().cpu().numpy().reshape(depth.shape)
     colors = images.permute(0, 2, 3, 1).float().cpu().numpy()
     del model, pred, images
-    torch.cuda.empty_cache()
+    empty_cache()
     for p in paths:
         os.remove(p)
     os.rmdir(tmp)
@@ -78,5 +80,5 @@ def moge_pointmaps(workspace, imgs, msks):
         pms.append(d["pointmap"].detach().float().cpu().numpy())
         Ks.append(d["intrinsics"].detach().float().cpu().numpy().reshape(3, 3))
     del released
-    torch.cuda.empty_cache()
+    empty_cache()
     return pms, Ks

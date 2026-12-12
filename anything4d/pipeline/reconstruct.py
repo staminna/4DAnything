@@ -6,10 +6,12 @@ import numpy as np
 import torch
 from PIL import Image
 
+from anything4d.device import default_device, empty_cache
 from anything4d.io.gaussians import gs_arrays, layout_to_json, save_gaussians
 
 
-def run_backbone(imgs, msks, pms, workspace, ss_config, slat_config, ss_ckpt, slat_ckpt, seed, pose_smooth_window):
+def run_backbone(imgs, msks, pms, workspace, ss_config, slat_config, ss_ckpt, slat_ckpt, seed, pose_smooth_window,
+                 infer_dtype=None):
     """Video backbone over the whole clip in one pass: per-frame shape, camera-space layout and packed SLat."""
     from anything4d.pipeline.video_to_4d import VideoTo4DPipeline
     import sam3d_objects.model.backbone.tdfy_dit.modules.sparse.attention.full_attn  # noqa: F401
@@ -18,14 +20,15 @@ def run_backbone(imgs, msks, pms, workspace, ss_config, slat_config, ss_ckpt, sl
         c["model"]["warm_start_ckpt"] = c.get("warm_start_ckpt")
     pipe = VideoTo4DPipeline.from_pretrained(
         workspace_dir=workspace, ss_model_cfg=ss_cfg["model"], slat_model_cfg=slat_cfg["model"],
-        ss_ckpt=ss_ckpt, slat_ckpt=slat_ckpt, use_pointmap=True, device="cuda", shared_noise="all")
+        ss_ckpt=ss_ckpt, slat_ckpt=slat_ckpt, use_pointmap=True, device=default_device(), shared_noise="all",
+        infer_dtype=infer_dtype)
     out = pipe.run_video(imgs, [m.astype(np.uint8) * 255 for m in msks], pointmaps=pms, seed=seed,
                          decode_formats=["gaussian"], pose_smooth_window=pose_smooth_window)
     slat = out["slat"]
     res = {"coords": slat.coords.detach().cpu().numpy(), "feats": slat.feats.detach().float().cpu().numpy(),
            "layout": out["layout"], "gaussian": out["gaussian"]}
     del pipe, out
-    torch.cuda.empty_cache()
+    empty_cache()
     return res
 
 
@@ -41,7 +44,7 @@ def run_decoder(coords, feats, F, workspace, decoder_ckpt, canonical_frame):
     base = instantiate(cfg)
     base.load_state_dict(torch.load(f"{stem}.ckpt", map_location="cpu", weights_only=True), strict=True)
     st = torch.load(decoder_ckpt, map_location="cpu", weights_only=False)
-    model = build_decoder(base, st.get("args")).cuda().float().eval()
+    model = build_decoder(base, st.get("args")).to(default_device()).float().eval()
     model.load_state_dict({k: v for k, v in st["model"].items() if not k.startswith("frozen.")}, strict=True)
 
     def pack(ts):
@@ -49,8 +52,8 @@ def run_decoder(coords, feats, F, workspace, decoder_ckpt, canonical_frame):
         for b, t in enumerate(ts):
             m = coords[:, 0] == t
             c = coords[m].copy(); c[:, 0] = b; cs.append(c); fs.append(feats[m])
-        return sp.SparseTensor(feats=torch.as_tensor(np.concatenate(fs), dtype=torch.float32).cuda(),
-                               coords=torch.as_tensor(np.concatenate(cs), dtype=torch.int32).cuda())
+        return sp.SparseTensor(feats=torch.as_tensor(np.concatenate(fs), dtype=torch.float32).to(default_device()),
+                               coords=torch.as_tensor(np.concatenate(cs), dtype=torch.int32).to(default_device()))
 
     with torch.no_grad():
         torch.manual_seed(0)
@@ -60,7 +63,7 @@ def run_decoder(coords, feats, F, workspace, decoder_ckpt, canonical_frame):
 
 
 def reconstruct(clip_dir, workspace, ss_config, slat_config, ss_ckpt, slat_ckpt, decoder_ckpt,
-                canonical_frame=0, pose_smooth_window=5, seed=42, save_per_frame=False):
+                canonical_frame=0, pose_smooth_window=5, seed=42, save_per_frame=False, infer_dtype=None):
     """Reads <clip_dir>/precompute/ and writes <clip_dir>/recon/."""
     from anything4d.pipeline.video_to_4d import VideoTo4DPipeline
     P, R = os.path.join(clip_dir, "precompute"), os.path.join(clip_dir, "recon")
@@ -72,7 +75,8 @@ def reconstruct(clip_dir, workspace, ss_config, slat_config, ss_ckpt, slat_ckpt,
     F = len(imgs)
     print(f"[4danything] {F} frames from {P}", flush=True)
 
-    bb = run_backbone(imgs, msks, pms, workspace, ss_config, slat_config, ss_ckpt, slat_ckpt, seed, pose_smooth_window)
+    bb = run_backbone(imgs, msks, pms, workspace, ss_config, slat_config, ss_ckpt, slat_ckpt, seed, pose_smooth_window,
+                      infer_dtype=infer_dtype)
     np.savez_compressed(os.path.join(R, "slat.npz"), coords=bb["coords"], feats=bb["feats"], num_frames=np.int64(F))
     layout = bb["layout"]
     json.dump({"frames": names, "layout": layout_to_json(layout)}, open(os.path.join(R, "layout.json"), "w"), indent=1)
@@ -93,7 +97,7 @@ def reconstruct(clip_dir, workspace, ss_config, slat_config, ss_ckpt, slat_ckpt,
     for t, g in enumerate(frames):
         save_gaussians(g, os.path.join(obj_dir, f"{t:04d}"))
         g_cam = VideoTo4DPipeline.place_in_camera_space(
-            g, layout[t]["rotation"][None], layout[t]["translation"][None], layout[t]["scale"], "cuda")
+            g, layout[t]["rotation"][None], layout[t]["translation"][None], layout[t]["scale"], default_device())
         save_gaussians(g_cam, os.path.join(cam_dir, f"{t:04d}"))
         tracks_obj[t] = g.get_xyz.detach().float().cpu().numpy()
         tracks_cam[t] = g_cam.get_xyz.detach().float().cpu().numpy()
